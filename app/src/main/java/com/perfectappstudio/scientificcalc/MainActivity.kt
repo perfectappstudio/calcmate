@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.perfectappstudio.scientificcalc.core.data.PreferencesManager
 import com.perfectappstudio.scientificcalc.ui.components.LocalHapticEnabled
@@ -24,15 +25,20 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
 
-        AdManager.initialize(this)
-
         setContent {
             val preferences = remember { PreferencesManager(applicationContext) }
-            val hapticEnabled by preferences.hapticEnabled.collectAsStateWithLifecycle(initialValue = true)
+            val hapticEnabled by remember(preferences) { preferences.hapticEnabled }
+                .collectAsStateWithLifecycle(initialValue = true)
             CalcMateTheme {
                 CompositionLocalProvider(LocalHapticEnabled provides hapticEnabled) {
                     AppNavigation()
                 }
+            }
+        }
+        // Let the calculator draw before starting consent and ad SDK work.
+        window.decorView.doOnPreDraw { view ->
+            view.post {
+                if (!isFinishing && !isDestroyed) AdManager.initialize(this)
             }
         }
     }

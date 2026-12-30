@@ -1,7 +1,5 @@
 package com.perfectappstudio.scientificcalc.core.model
 
-import com.perfectappstudio.scientificcalc.core.data.HistoryEntry
-
 data class CalculatorState(
     val expression: String = "",
     val result: String = "",
@@ -13,6 +11,5 @@ data class CalculatorState(
     val error: String? = null,
     val hasEvaluated: Boolean = false,
     val showHistory: Boolean = false,
-    val historyEntries: List<HistoryEntry> = emptyList(),
     val mIndicator: Boolean = false,
 )

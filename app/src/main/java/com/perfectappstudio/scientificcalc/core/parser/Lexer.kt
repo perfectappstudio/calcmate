@@ -28,14 +28,14 @@ class Lexer(private val input: String) {
         }
         if (pos < input.length && (input[pos] == 'e' || input[pos] == 'E')) {
             var exponentStart = pos + 1
-            if (exponentStart < input.length && input[exponentStart] in "+-") exponentStart++
+            if (exponentStart < input.length && input[exponentStart] in "+-−") exponentStart++
             if (exponentStart < input.length && input[exponentStart].isDigit()) {
                 pos = exponentStart
                 while (pos < input.length && input[pos].isDigit()) pos++
             }
         }
         if (pos < input.length && input[pos] == '.') throw ParseException("More than one decimal point")
-        val numberStr = input.substring(start, pos)
+        val numberStr = input.substring(start, pos).replace('−', '-')
         addWithImplicitMultiply(Token(TokenType.NUMBER, numberStr))
     }
 
@@ -50,11 +50,12 @@ class Lexer(private val input: String) {
         while (pos < input.length && input[pos].isLetter()) pos++
 
         // Handle "Ran#" — check for '#' after letters
-        val name = if (input.substring(start, pos) == "Ran" && pos < input.length && input[pos] == '#') {
+        val identifier = input.substring(start, pos)
+        val name = if (identifier == "Ran" && pos < input.length && input[pos] == '#') {
             pos++ // consume '#'
             "Ran#"
         } else {
-            input.substring(start, pos)
+            identifier
         }
 
         // Match function names first, then fall back to variables
@@ -99,7 +100,7 @@ class Lexer(private val input: String) {
     private fun readOperator() {
         val token = when (input[pos]) {
             '+' -> Token(TokenType.PLUS, "+")
-            '-' -> Token(TokenType.MINUS, "-")
+            '-', '−' -> Token(TokenType.MINUS, "-")
             '*', '×' -> Token(TokenType.MULTIPLY, "*")
             '/', '÷' -> Token(TokenType.DIVIDE, "/")
             '^' -> Token(TokenType.POWER, "^")
@@ -128,18 +129,11 @@ class Lexer(private val input: String) {
                 TokenType.RPAREN, TokenType.FACTORIAL,
                 TokenType.VARIABLE, TokenType.ANS, TokenType.PERCENT,
                 TokenType.RANDOM -> {
-                    token.type in setOf(
-                        TokenType.NUMBER, TokenType.PI, TokenType.E,
-                        TokenType.LPAREN,
-                        TokenType.SIN, TokenType.COS, TokenType.TAN,
-                        TokenType.ASIN, TokenType.ACOS, TokenType.ATAN,
-                        TokenType.SINH, TokenType.COSH, TokenType.TANH,
-                        TokenType.ASINH, TokenType.ACOSH, TokenType.ATANH,
-                        TokenType.LN, TokenType.LOG,
-                        TokenType.SQRT, TokenType.CBRT, TokenType.ABS,
-                        TokenType.NPR, TokenType.NCR,
-                        TokenType.VARIABLE, TokenType.ANS, TokenType.RANDOM
-                    )
+                    when (token.type) {
+                        TokenType.NUMBER, TokenType.PI, TokenType.E, TokenType.LPAREN,
+                        TokenType.VARIABLE, TokenType.ANS, TokenType.RANDOM -> true
+                        else -> token.type.isFunction
+                    }
                 }
                 else -> false
             }

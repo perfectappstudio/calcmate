@@ -1,7 +1,6 @@
 package com.perfectappstudio.scientificcalc.core.math
 
 import com.perfectappstudio.scientificcalc.core.model.MemoryManager
-import com.perfectappstudio.scientificcalc.core.parser.CalcResult
 import com.perfectappstudio.scientificcalc.core.parser.Evaluator
 import com.perfectappstudio.scientificcalc.core.parser.Lexer
 import com.perfectappstudio.scientificcalc.core.parser.Parser
@@ -23,18 +22,18 @@ object NewtonSolver {
         maxIterations: Int = 200,
         tolerance: Double = 1e-12,
     ): NewtonResult {
-        // Validate that the expression can be parsed
-        try {
-            evaluateAt(expression, initialGuess)
+        val ast = try {
+            Parser(Lexer(expression).tokenize()).parse()
         } catch (e: Exception) {
             return NewtonResult.CannotSolve("Invalid expression: ${e.message}")
         }
+        val evaluator = Evaluator(variables = MemoryManager.variables.toMap(), answer = MemoryManager.ans)
 
         var x = initialGuess
 
         for (i in 1..maxIterations) {
             val fx = try {
-                evaluateAt(expression, x)
+                evaluator.evaluateAt(ast, x)
             } catch (_: Exception) {
                 return NewtonResult.CannotSolve("Cannot evaluate f($x)")
             }
@@ -46,12 +45,12 @@ object NewtonSolver {
 
             // Central difference for derivative
             val fxPlusH = try {
-                evaluateAt(expression, x + H)
+                evaluator.evaluateAt(ast, x + H)
             } catch (_: Exception) {
                 return NewtonResult.CannotSolve("Cannot evaluate derivative near x = $x")
             }
             val fxMinusH = try {
-                evaluateAt(expression, x - H)
+                evaluator.evaluateAt(ast, x - H)
             } catch (_: Exception) {
                 return NewtonResult.CannotSolve("Cannot evaluate derivative near x = $x")
             }
@@ -76,18 +75,6 @@ object NewtonSolver {
         }
 
         return NewtonResult.CannotSolve("Did not converge in $maxIterations iterations")
-    }
-
-    /**
-     * Evaluates [expression] as f(X) at the given [xValue].
-     * Sets MemoryManager variable 'X' to the current value, then parses and evaluates.
-     */
-    private fun evaluateAt(expression: String, xValue: Double): Double {
-        // Store X in MemoryManager so the parser/evaluator can resolve it
-        MemoryManager.storeVariable('X', CalcResult.RealResult(xValue))
-        val tokens = Lexer(expression).tokenize()
-        val ast = Parser(tokens).parse()
-        return Evaluator().evaluate(ast).toDouble()
     }
 
     private fun formatX(value: Double): String {

@@ -20,9 +20,22 @@ import com.perfectappstudio.scientificcalc.ui.components.CalcButton
 import com.perfectappstudio.scientificcalc.ui.components.CalcButtonVariant
 import com.perfectappstudio.scientificcalc.ui.theme.PurpleAccent
 
+// Only modes that change a key's label, visibility or selection belong here.
+// Compose can skip both keypads while expressions and results change.
+internal data class KeypadState(
+    val angleUnit: AngleUnit,
+    val isScientificExpanded: Boolean,
+    val isInverse: Boolean,
+    val isHyperbolic: Boolean,
+    val mIndicator: Boolean,
+)
+
+internal fun CalculatorState.keypadState() =
+    KeypadState(angleUnit, isScientificExpanded, isInverse, isHyperbolic, mIndicator)
+
 @Composable
-fun ScientificKeypad(
-    state: CalculatorState,
+internal fun ScientificKeypad(
+    state: KeypadState,
     onAction: (CalculatorAction) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,

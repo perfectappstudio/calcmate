@@ -116,7 +116,10 @@ fun CalcButton(
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 52.dp, minHeight = 52.dp)
-            .graphicsLayer(scaleX = scale, scaleY = scale)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .semantics { contentDescription = accessibilityLabel }
             .clip(shape)
             .background(resolvedBg)

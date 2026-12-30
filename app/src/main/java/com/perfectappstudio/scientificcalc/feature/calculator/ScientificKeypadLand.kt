@@ -17,15 +17,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.perfectappstudio.scientificcalc.core.model.AngleUnit
 import com.perfectappstudio.scientificcalc.core.model.CalculatorAction
-import com.perfectappstudio.scientificcalc.core.model.CalculatorState
 import com.perfectappstudio.scientificcalc.ui.components.CalcButton
 import com.perfectappstudio.scientificcalc.ui.theme.*
 
 private val ButtonSpacing = 6.dp
 
 @Composable
-fun ScientificKeypadLand(
-    state: CalculatorState,
+internal fun ScientificKeypadLand(
+    state: KeypadState,
     onAction: (CalculatorAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -42,7 +41,7 @@ fun ScientificKeypadLand(
         ) {
             LandToggleChips(state = state, onAction = onAction)
             LandSciRow1(state = state, onAction = onAction)
-            LandSciRow2(state = state, onAction = onAction)
+            LandSciRow2(onAction = onAction)
             LandSciRow3(onAction = onAction)
             LandSciRow4(onAction = onAction)
         }
@@ -74,7 +73,7 @@ fun ScientificKeypadLand(
 
 @Composable
 private fun LandToggleChips(
-    state: CalculatorState,
+    state: KeypadState,
     onAction: (CalculatorAction) -> Unit,
 ) {
     Row(
@@ -138,7 +137,7 @@ private fun LandGlassToggleChip(
 
 @Composable
 private fun LandSciRow1(
-    state: CalculatorState,
+    state: KeypadState,
     onAction: (CalculatorAction) -> Unit,
 ) {
     val labels = buildLandTrigLabels(state.isInverse, state.isHyperbolic)
@@ -151,7 +150,6 @@ private fun LandSciRow1(
 
 @Composable
 private fun LandSciRow2(
-    state: CalculatorState,
     onAction: (CalculatorAction) -> Unit,
 ) {
     LandRow {

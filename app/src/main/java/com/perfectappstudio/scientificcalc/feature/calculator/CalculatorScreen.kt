@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import com.perfectappstudio.scientificcalc.ui.components.ConstantsSheet
+import com.perfectappstudio.scientificcalc.ui.components.LocalHapticEnabled
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,7 +70,8 @@ fun CalculatorScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val preferences = remember { PreferencesManager(context.applicationContext) }
-    val hapticEnabled by preferences.hapticEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val hapticEnabled = LocalHapticEnabled.current
+    val onAction = remember(viewModel) { viewModel::onAction }
     val scope = rememberCoroutineScope()
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPrivacy by rememberSaveable { mutableStateOf(false) }
@@ -148,13 +150,13 @@ fun CalculatorScreen(
             if (isLandscape) {
                 LandscapeLayout(
                     state = state,
-                    onAction = viewModel::onAction,
+                    onAction = onAction,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 PortraitLayout(
                     state = state,
-                    onAction = viewModel::onAction,
+                    onAction = onAction,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -215,7 +217,9 @@ fun CalculatorScreen(
             title = { Text("Privacy policy") },
             text = {
                 Text(
-                    context.assets.open("privacy-policy.txt").bufferedReader().use { it.readText() },
+                    remember(context) {
+                        context.assets.open("privacy-policy.txt").bufferedReader().use { it.readText() }
+                    },
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
@@ -228,8 +232,9 @@ fun CalculatorScreen(
 
     // History bottom sheet
     if (state.showHistory) {
+        val entries by viewModel.historyEntries.collectAsStateWithLifecycle(initialValue = emptyList())
         HistorySheet(
-            entries = state.historyEntries,
+            entries = entries,
             onDismiss = { viewModel.onAction(CalculatorAction.HideHistory) },
             onEntryClick = { entry ->
                 viewModel.onAction(CalculatorAction.ReuseHistoryEntry(entry))
@@ -263,7 +268,7 @@ private fun PortraitLayout(
                 .then(if (compact) Modifier.height(104.dp) else Modifier.weight(1f)),
         )
         ScientificKeypad(
-            state = state,
+            state = state.keypadState(),
             onAction = onAction,
             compact = compact && !scrollAllKeys,
             modifier = Modifier.fillMaxWidth()
@@ -292,7 +297,7 @@ private fun LandscapeLayout(
                 .height(104.dp),
         )
         ScientificKeypadLand(
-            state = state,
+            state = state.keypadState(),
             onAction = onAction,
             modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
         )

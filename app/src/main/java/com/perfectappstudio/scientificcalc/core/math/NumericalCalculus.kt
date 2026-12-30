@@ -142,10 +142,10 @@ object NumericalCalculus {
         val tokens = Lexer(expression.replace('−', '-')).tokenize()
         require(tokens.none { it.type == TokenType.RANDOM }) { "Random values cannot be used as a calculus function" }
         val ast = Parser(tokens).parse()
-        val context = variables.toMap()
+        val evaluator = Evaluator(angleUnit, variables.toMap(), answer)
         return { x ->
             checkCancelled()
-            val value = Evaluator(angleUnit, context + ('X' to CalcResult.RealResult(x)), answer).evaluate(ast).toDouble()
+            val value = evaluator.evaluateAt(ast, x)
             if (!value.isFinite()) throw NonFiniteFunction()
             value
         }

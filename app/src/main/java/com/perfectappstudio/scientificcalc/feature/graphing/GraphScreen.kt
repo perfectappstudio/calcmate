@@ -148,6 +148,8 @@ fun GraphScreen(
             GraphCanvas(
                 state = state,
                 viewModel = viewModel,
+                widthPx = canvasWidth,
+                heightPx = canvasHeight,
                 modifier = Modifier.fillMaxSize(),
             )
 

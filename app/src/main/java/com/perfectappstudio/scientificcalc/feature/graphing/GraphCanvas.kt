@@ -1,5 +1,6 @@
 package com.perfectappstudio.scientificcalc.feature.graphing
 
+import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -8,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
@@ -27,6 +28,7 @@ import com.perfectappstudio.scientificcalc.core.model.GraphState
 import com.perfectappstudio.scientificcalc.core.model.Viewport
 import com.perfectappstudio.scientificcalc.ui.theme.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -43,6 +45,8 @@ import kotlin.math.roundToInt
 fun GraphCanvas(
     state: GraphState,
     viewModel: GraphViewModel,
+    widthPx: Float,
+    heightPx: Float,
     modifier: Modifier = Modifier,
 ) {
     val backgroundColor = GlassLight
@@ -51,30 +55,39 @@ fun GraphCanvas(
     val labelColor = Color.White.copy(alpha = 0.30f)
     val density = LocalDensity.current
 
-    // Pre-computed sample points per function (evaluated off the main thread).
-    var sampledCurves by remember { mutableStateOf<Map<Int, List<Pair<Double, Double>>>>(emptyMap()) }
-
-    // Trigger re-sampling whenever viewport or functions change.
-    // The key combines viewport values and function expressions.
-    var recompKey by remember { mutableIntStateOf(0) }
-    LaunchedEffect(state.viewport, state.functions.map { it.id to it.expression }) {
-        recompKey++
-        val funcs = state.functions
-        val result = withContext(Dispatchers.Default) {
-            funcs.filter { it.isValid && it.expression.isNotBlank() }
-                .associate { func ->
-                    func.id to viewModel.sampleFunction(func.expression)
+    val vp = state.viewport
+    val functions = state.functions
+    var sampledCurves by remember { mutableStateOf<Map<GraphFunction, GraphSamples>>(emptyMap()) }
+    // All samples use the same immutable range. A vertical pan only changes the projection.
+    LaunchedEffect(vp.xMin, vp.xMax, functions) {
+        val previous = sampledCurves
+        sampledCurves = withContext(Dispatchers.Default) {
+            val job = coroutineContext.job
+            buildMap {
+                for (fn in functions) {
+                    if (!fn.isValid || fn.expression.isBlank()) continue
+                    val samples = previous[fn]?.takeIf { it.xMin == vp.xMin && it.xMax == vp.xMax }
+                        ?: viewModel.sampleFunction(fn.expression, viewport = vp, job = job)
+                    put(fn, samples)
                 }
+            }
         }
-        sampledCurves = result
     }
-
-    val labelSizeSp = 10.sp
-    val labelSizePx = with(density) { labelSizeSp.toPx() }
+    val labelSizePx = with(density) { 10.sp.toPx() }
+    val labelPaint = remember(labelSizePx, labelColor) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = labelColor.toArgb()
+            textSize = labelSizePx
+        }
+    }
+    val curvePath = remember { Path() }
+    val curveStroke = remember { Stroke(width = 3f) }
 
     // Gesture: pinch-to-zoom and drag-to-pan combined via transformable.
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-        val vp = state.viewport
+        if (widthPx <= 0 || heightPx <= 0) return@rememberTransformableState
+        // Multiple gesture updates may arrive before Compose draws another frame.
+        val vp = viewModel.state.value.viewport
         val xRange = vp.xMax - vp.xMin
         val yRange = vp.yMax - vp.yMin
 
@@ -86,8 +99,8 @@ fun GraphCanvas(
 
         // Pan: convert pixel pan to math-space delta.
         // panChange is in pixels; positive panX = drag right = shift viewport left.
-        val xShift = -(panChange.x / 1000f) * newXRange
-        val yShift = (panChange.y / 1000f) * newYRange
+        val xShift = -(panChange.x / widthPx) * newXRange
+        val yShift = (panChange.y / heightPx) * newYRange
 
         viewModel.setViewport(
             Viewport(
@@ -116,22 +129,21 @@ fun GraphCanvas(
     ) {
         val canvasWidth = size.width
         val canvasHeight = size.height
-        val vp = state.viewport
 
         // --- Background ---
         drawRect(color = backgroundColor, size = size)
 
         // --- Grid lines ---
-        drawGrid(vp, canvasWidth, canvasHeight, gridColor, labelColor, labelSizePx)
+        drawGrid(vp, canvasWidth, canvasHeight, gridColor)
 
         // --- Axes ---
-        drawAxes(vp, canvasWidth, canvasHeight, axisColor, labelColor, labelSizePx)
+        drawAxes(vp, canvasWidth, canvasHeight, axisColor, labelPaint)
 
         // --- Function curves ---
-        val funcMap = state.functions.associateBy { it.id }
-        for ((funcId, points) in sampledCurves) {
-            val func = funcMap[funcId] ?: continue
-            drawFunctionCurve(func, points, vp, canvasWidth, canvasHeight)
+        val curves = sampledCurves
+        for (func in functions) {
+            val samples = curves[func] ?: continue
+            drawFunctionCurve(func, samples, vp, canvasWidth, canvasHeight, curvePath, curveStroke)
         }
     }
 }
@@ -154,7 +166,7 @@ private fun niceStep(range: Double): Double {
         residual <= 7.5 -> 5.0
         else -> 10.0
     }
-    return nice * magnitude
+    return (nice * magnitude).takeIf { it.isFinite() && it > 0 } ?: range
 }
 
 private fun DrawScope.drawGrid(
@@ -162,13 +174,9 @@ private fun DrawScope.drawGrid(
     canvasWidth: Float,
     canvasHeight: Float,
     gridColor: Color,
-    labelColor: Color,
-    labelSize: Float,
 ) {
     val xStep = niceStep(vp.xMax - vp.xMin)
     val yStep = niceStep(vp.yMax - vp.yMin)
-
-    val gridStroke = Stroke(width = 1f)
 
     // Vertical grid lines
     var gx = ceil(vp.xMin / xStep) * xStep
@@ -178,9 +186,9 @@ private fun DrawScope.drawGrid(
             color = gridColor,
             start = Offset(sx, 0f),
             end = Offset(sx, canvasHeight),
-            strokeWidth = gridStroke.width,
+            strokeWidth = 1f,
         )
-        gx += xStep
+        gx = (gx + xStep).takeIf { it > gx } ?: break
     }
 
     // Horizontal grid lines
@@ -191,9 +199,9 @@ private fun DrawScope.drawGrid(
             color = gridColor,
             start = Offset(0f, sy),
             end = Offset(canvasWidth, sy),
-            strokeWidth = gridStroke.width,
+            strokeWidth = 1f,
         )
-        gy += yStep
+        gy = (gy + yStep).takeIf { it > gy } ?: break
     }
 }
 
@@ -202,9 +210,9 @@ private fun DrawScope.drawAxes(
     canvasWidth: Float,
     canvasHeight: Float,
     axisColor: Color,
-    labelColor: Color,
-    labelSize: Float,
+    labelPaint: Paint,
 ) {
+    val labelSize = labelPaint.textSize
     val axisStrokeWidth = 2f
     val tickHalf = 6f
 
@@ -224,14 +232,10 @@ private fun DrawScope.drawAxes(
                     formatTickLabel(gy),
                     sx + tickHalf + 4f,
                     sy + labelSize / 3f,
-                    android.graphics.Paint().apply {
-                        color = labelColor.hashCode()
-                        textSize = labelSize
-                        isAntiAlias = true
-                    },
+                    labelPaint,
                 )
             }
-            gy += yStep
+            gy = (gy + yStep).takeIf { it > gy } ?: break
         }
     }
 
@@ -251,35 +255,32 @@ private fun DrawScope.drawAxes(
                     formatTickLabel(gx),
                     sx - 10f,
                     sy + tickHalf + labelSize + 2f,
-                    android.graphics.Paint().apply {
-                        color = labelColor.hashCode()
-                        textSize = labelSize
-                        isAntiAlias = true
-                    },
+                    labelPaint,
                 )
             }
-            gx += xStep
+            gx = (gx + xStep).takeIf { it > gx } ?: break
         }
     }
 }
 
 private fun DrawScope.drawFunctionCurve(
     func: GraphFunction,
-    points: List<Pair<Double, Double>>,
+    samples: GraphSamples,
     vp: Viewport,
     canvasWidth: Float,
     canvasHeight: Float,
+    path: Path,
+    stroke: Stroke,
 ) {
-    if (points.isEmpty()) return
-
     val curveColor = Color(func.color)
     val viewportHeight = vp.yMax - vp.yMin
-
-    val path = Path()
+    val points = samples.ys
+    path.reset()
     var drawing = false
 
     for (i in points.indices) {
-        val (mx, my) = points[i]
+        val mx = samples.xMin + samples.dx * i
+        val my = points[i]
 
         // Skip NaN / Infinity
         if (my.isNaN() || my.isInfinite()) {
@@ -289,7 +290,7 @@ private fun DrawScope.drawFunctionCurve(
 
         // Detect discontinuity (e.g. tan asymptotes)
         if (drawing && i > 0) {
-            val prevY = points[i - 1].second
+            val prevY = points[i - 1]
             if (!prevY.isNaN() && !prevY.isInfinite() && abs(my - prevY) > viewportHeight) {
                 drawing = false
             }
@@ -309,7 +310,7 @@ private fun DrawScope.drawFunctionCurve(
     drawPath(
         path = path,
         color = curveColor,
-        style = Stroke(width = 3f),
+        style = stroke,
     )
 }
 

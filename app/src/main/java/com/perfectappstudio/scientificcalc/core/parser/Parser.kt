@@ -5,16 +5,6 @@ class Parser(private val tokens: List<Token>) {
     private var pos = 0
     private var depth = 0
 
-    private val functionTokenTypes = setOf(
-        TokenType.SIN, TokenType.COS, TokenType.TAN,
-        TokenType.ASIN, TokenType.ACOS, TokenType.ATAN,
-        TokenType.SINH, TokenType.COSH, TokenType.TANH,
-        TokenType.ASINH, TokenType.ACOSH, TokenType.ATANH,
-        TokenType.LN, TokenType.LOG,
-        TokenType.SQRT, TokenType.CBRT, TokenType.ABS,
-        TokenType.NPR, TokenType.NCR
-    )
-
     fun parse(): ASTNode {
         val node = parseExpression()
         expect(TokenType.EOF)
@@ -48,7 +38,9 @@ class Parser(private val tokens: List<Token>) {
 
     private fun parseTerm(): ASTNode {
         var node = parseUnary()
-        while (current().type in setOf(TokenType.MULTIPLY, TokenType.DIVIDE, TokenType.MOD)) {
+        while (current().type == TokenType.MULTIPLY || current().type == TokenType.DIVIDE ||
+            current().type == TokenType.MOD
+        ) {
             val op = advance().type
             val right = parseUnary()
             node = ASTNode.BinaryOpNode(op, node, right)
@@ -142,9 +134,10 @@ class Parser(private val tokens: List<Token>) {
 
             TokenType.NPR, TokenType.NCR -> parseTwoArgFunction()
 
-            in functionTokenTypes -> parseFunction()
-
-            else -> throw ParseException("Unexpected token: ${current().type} (${current().value})")
+            else -> {
+                if (current().type.isFunction) parseFunction()
+                else throw ParseException("Unexpected token: ${current().type} (${current().value})")
+            }
         }
     }
 

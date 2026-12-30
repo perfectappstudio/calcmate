@@ -6,25 +6,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import com.google.android.gms.ads.MobileAds
 import com.google.android.ump.ConsentInformation
 import com.google.android.ump.ConsentDebugSettings
 import com.google.android.ump.ConsentRequestParameters
 import com.google.android.ump.UserMessagingPlatform
 import com.perfectappstudio.scientificcalc.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 
 /**
  * Singleton managing ad lifecycle across the app.
  *
  * Tracks calculation sessions and coordinates banner / interstitial / rewarded ads.
- * All ad unit IDs are Google-provided test IDs for development.
+ * Use Google sample units for both local development and performance testing.
  */
 object AdManager {
 
-    // --------------- Production Ad Unit IDs ---------------
-    val BANNER_AD_UNIT_ID = if (BuildConfig.DEBUG) "ca-app-pub-3940256099942544/6300978111"
+    private val useSampleAds = BuildConfig.BUILD_TYPE != "release"
+    val BANNER_AD_UNIT_ID = if (useSampleAds) "ca-app-pub-3940256099942544/6300978111"
         else "ca-app-pub-4637692872834816/3658089280"
-    val INTERSTITIAL_AD_UNIT_ID = if (BuildConfig.DEBUG) "ca-app-pub-3940256099942544/1033173712"
+    val INTERSTITIAL_AD_UNIT_ID = if (useSampleAds) "ca-app-pub-3940256099942544/1033173712"
         else "ca-app-pub-4637692872834816/7611652484"
     const val REWARDED_AD_UNIT_ID = "ca-app-pub-3940256099942544/5224354917" // test ID until rewarded unit created
 
@@ -39,19 +42,40 @@ object AdManager {
         private set
 
     // --------------- Ad helpers (lazy so we never instantiate before init) ---------------
-    private val interstitialHelper = InterstitialAdHelper()
-    private val rewardedHelper = RewardedAdHelper()
+    private val interstitialHelper by lazy { InterstitialAdHelper() }
+    private val rewardedHelper by lazy { RewardedAdHelper() }
 
     // --------------- Public API ---------------
 
-    /**
-     * Call once from [Activity.onCreate] to kick off the first interstitial preload.
-     */
     var canRequestAds by mutableStateOf(false)
         private set
     var privacyOptionsRequired by mutableStateOf(false)
         private set
     private var sdkInitialized = false
+    private var sdkInitializing = false
+    private var showingPrivacyOptions = false
+
+    // Keep consent and state transitions on Main. Never retain an Activity on the SDK worker.
+    private fun refreshAds(context: Context, consent: ConsentInformation) {
+        privacyOptionsRequired = consent.privacyOptionsRequirementStatus ==
+            ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
+        val allowed = !showingPrivacyOptions && consent.canRequestAds()
+        canRequestAds = allowed && sdkInitialized
+        if (!allowed || sdkInitialized || sdkInitializing) return
+
+        sdkInitializing = true
+        val app = context.applicationContext
+        val main = ContextCompat.getMainExecutor(app)
+        Dispatchers.IO.asExecutor().execute {
+            MobileAds.initialize(app) {
+                main.execute {
+                    sdkInitializing = false
+                    sdkInitialized = true
+                    refreshAds(app, consent)
+                }
+            }
+        }
+    }
 
     fun initialize(activity: Activity) {
         val consent = UserMessagingPlatform.getConsentInformation(activity)
@@ -60,18 +84,7 @@ object AdManager {
             parameters.setConsentDebugSettings(ConsentDebugSettings.Builder(activity)
                 .setDebugGeography(ConsentDebugSettings.DebugGeography.DEBUG_GEOGRAPHY_EEA).build())
         }
-        fun updateAdState() {
-            privacyOptionsRequired = consent.privacyOptionsRequirementStatus ==
-                ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
-            if (consent.canRequestAds() && !sdkInitialized) {
-                sdkInitialized = true
-                MobileAds.initialize(activity.applicationContext) {
-                    activity.runOnUiThread { canRequestAds = consent.canRequestAds() }
-                }
-            } else if (sdkInitialized) {
-                canRequestAds = consent.canRequestAds()
-            }
-        }
+        fun updateAdState() = refreshAds(activity.applicationContext, consent)
         consent.requestConsentInfoUpdate(
             activity,
             parameters.build(),
@@ -86,9 +99,11 @@ object AdManager {
     }
 
     fun showPrivacyOptions(activity: Activity) {
+        showingPrivacyOptions = true
         canRequestAds = false
         UserMessagingPlatform.showPrivacyOptionsForm(activity) {
-            canRequestAds = UserMessagingPlatform.getConsentInformation(activity).canRequestAds()
+            showingPrivacyOptions = false
+            refreshAds(activity.applicationContext, UserMessagingPlatform.getConsentInformation(activity))
         }
     }
 

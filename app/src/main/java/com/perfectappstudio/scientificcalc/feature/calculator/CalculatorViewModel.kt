@@ -13,13 +13,15 @@ import com.perfectappstudio.scientificcalc.core.model.CalculatorState
 import com.perfectappstudio.scientificcalc.core.model.DisplaySettings
 import com.perfectappstudio.scientificcalc.core.model.MemoryManager
 import com.perfectappstudio.scientificcalc.core.parser.CalcResult
-import com.perfectappstudio.scientificcalc.core.parser.Evaluator
 import com.perfectappstudio.scientificcalc.core.parser.Formatter
-import com.perfectappstudio.scientificcalc.core.parser.Lexer
-import com.perfectappstudio.scientificcalc.core.parser.Parser
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -28,32 +30,33 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     private val _state = MutableStateFlow(CalculatorState())
     val state: StateFlow<CalculatorState> = _state.asStateFlow()
 
-    private val historyRepository: HistoryRepository
+    private val preview = LivePreview(viewModelScope, _state)
+    private val historyRepository by lazy {
+        HistoryRepository(AppDatabase.getDatabase(application).historyDao())
+    }
+    val historyEntries = flow { emitAll(historyRepository.history) }.flowOn(Dispatchers.IO)
+
+    private val functionSuffix by lazy { Regex("""(a?(?:sin|cos|tan)h?|ln|log|sqrt|cbrt|abs)\($""") }
     private var completedResult: CalcResult? = null
     private val preferences = PreferencesManager(application)
 
     init {
         viewModelScope.launch {
-            preferences.angleUnit.collect { unit ->
+            preferences.angleUnit.distinctUntilChanged().collect { unit ->
                 val angle = AngleUnit.entries.firstOrNull { it.name.equals(unit, ignoreCase = true) }
                     ?: AngleUnit.DEGREE
-                _state.update { it.copy(angleUnit = angle) }
-                updateLivePreview()
+                applyAngleUnit(angle)
             }
         }
         viewModelScope.launch {
-            preferences.displaySettings.collect { settings ->
+            preferences.displaySettings.distinctUntilChanged().collect { settings ->
                 applyDisplaySettings(settings)
             }
         }
-        val dao = AppDatabase.getDatabase(application).historyDao()
-        historyRepository = HistoryRepository(dao)
+    }
 
-        viewModelScope.launch {
-            historyRepository.history.collect { entries ->
-                _state.update { it.copy(historyEntries = entries) }
-            }
-        }
+    private fun edit(expression: String) {
+        preview.update(_state.value.copy(expression = expression, hasEvaluated = false, showHistory = false))
     }
 
     fun onAction(action: CalculatorAction) {
@@ -93,14 +96,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     private fun onDigit(digit: String) {
         val current = _state.value
         val newExpression = if (current.hasEvaluated) digit else current.expression + digit
-        _state.update {
-            it.copy(
-                expression = newExpression,
-                error = null,
-                hasEvaluated = false,
-            )
-        }
-        updateLivePreview()
+        edit(newExpression)
     }
 
     private fun onDecimal() {
@@ -112,14 +108,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
             currentNumber.isEmpty() -> current.expression + "0."
             else -> current.expression + "."
         }
-        _state.update {
-            it.copy(
-                expression = newExpression,
-                error = null,
-                hasEvaluated = false,
-            )
-        }
-        updateLivePreview()
+        edit(newExpression)
     }
 
     private fun onOperator(symbol: String) {
@@ -129,14 +118,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             current.expression
         }
-        _state.update {
-            it.copy(
-                expression = base + symbol,
-                error = null,
-                hasEvaluated = false,
-            )
-        }
-        updateLivePreview()
+        edit(base + symbol)
     }
 
     private fun onFunction(name: String) {
@@ -144,14 +126,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         val resolvedName = resolveFunctionName(name)
         val append = "$resolvedName("
         val newExpression = if (current.hasEvaluated) append else current.expression + append
-        _state.update {
-            it.copy(
-                expression = newExpression,
-                error = null,
-                hasEvaluated = false,
-            )
-        }
-        updateLivePreview()
+        edit(newExpression)
     }
 
     private fun resolveFunctionName(baseName: String): String {
@@ -187,38 +162,17 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         val base = if (current.hasEvaluated) "" else current.expression
         val multiply = base.lastOrNull()?.let { it.isDigit() || it in ").!%πeABCDEFMXY" } == true || base.endsWith("Ans")
         val newExpression = base + (if (multiply) "×" else "") + symbol
-        _state.update {
-            it.copy(
-                expression = newExpression,
-                error = null,
-                hasEvaluated = false,
-            )
-        }
-        updateLivePreview()
+        edit(newExpression)
     }
 
     private fun onOpenParen() {
         val current = _state.value
         val newExpression = if (current.hasEvaluated) "(" else current.expression + "("
-        _state.update {
-            it.copy(
-                expression = newExpression,
-                error = null,
-                hasEvaluated = false,
-            )
-        }
-        updateLivePreview()
+        edit(newExpression)
     }
 
     private fun onCloseParen() {
-        _state.update {
-            it.copy(
-                expression = it.expression + ")",
-                error = null,
-                hasEvaluated = false,
-            )
-        }
-        updateLivePreview()
+        edit(_state.value.expression + ")")
     }
 
     private fun onEquals() {
@@ -226,7 +180,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         if (current.expression.isBlank()) return
 
         try {
-            val (displayStr, calcResult) = evaluateExpressionFull(current.expression, current.angleUnit, current.displaySettings)
+            val (displayStr, calcResult) = preview.commit(current)
             completedResult = calcResult
             MemoryManager.ans = calcResult
             _state.update {
@@ -240,7 +194,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
             val formatName = if (current.displaySettings.showFractions) {
                 "fraction_${current.displaySettings.fractionFormat.name.lowercase()}"
             } else current.displaySettings.mode.name.lowercase()
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
                 historyRepository.addEntry(current.expression, displayStr, formatName)
             }
         } catch (_: Exception) {
@@ -254,24 +208,14 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun onClear() {
-        _state.update {
-            it.copy(
-                expression = "",
-                result = "",
-                error = null,
-                hasEvaluated = false,
-            )
-        }
-    }
+    private fun onClear() = edit("")
 
     private fun onBackspace() {
         val current = _state.value
         if (current.expression.isEmpty()) return
 
         // Check if the expression ends with a function name + "("
-        val functionPattern = Regex("""(a?(?:sin|cos|tan)h?|ln|log|sqrt|cbrt|abs)\($""")
-        val match = functionPattern.find(current.expression)
+        val match = if (current.expression.endsWith('(')) functionSuffix.find(current.expression) else null
 
         val newExpression = if (match != null) {
             current.expression.removeRange(match.range)
@@ -279,14 +223,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
             current.expression.dropLast(1)
         }
 
-        _state.update {
-            it.copy(
-                expression = newExpression,
-                error = null,
-                hasEvaluated = false,
-            )
-        }
-        updateLivePreview()
+        edit(newExpression)
     }
 
     private fun onToggleSign() {
@@ -303,14 +240,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
             "-(${current.expression})"
         }
 
-        _state.update {
-            it.copy(
-                expression = newExpression,
-                error = null,
-                hasEvaluated = false,
-            )
-        }
-        updateLivePreview()
+        edit(newExpression)
     }
 
     private fun onToggleDisplayFormat() {
@@ -337,9 +267,13 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         setAngleUnit(nextUnit)
     }
 
+    private fun applyAngleUnit(unit: AngleUnit) {
+        val current = _state.value
+        if (unit != current.angleUnit) preview.update(current.copy(angleUnit = unit))
+    }
+
     fun setAngleUnit(unit: AngleUnit) {
-        _state.update { it.copy(angleUnit = unit) }
-        updateLivePreview()
+        applyAngleUnit(unit)
         viewModelScope.launch { preferences.setAngleUnit(unit.name.lowercase()) }
     }
 
@@ -350,6 +284,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun useToolResult(value: Double) {
         require(value.isFinite())
+        preview.cancel()
         val result = CalcResult.RealResult(value)
         completedResult = result
         MemoryManager.ans = result
@@ -360,14 +295,14 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun applyDisplaySettings(settings: DisplaySettings) {
-        _state.update { it.copy(displaySettings = settings) }
-        if (_state.value.expression.isBlank()) return
-        if (_state.value.hasEvaluated) {
-            completedResult?.let { result ->
-                _state.update { it.copy(result = Formatter().formatWithSettings(result.toDouble(), settings)) }
-            }
+        val current = _state.value
+        if (settings == current.displaySettings) return
+        val next = current.copy(displaySettings = settings)
+        val completed = completedResult
+        if (current.hasEvaluated && completed != null) {
+            _state.value = next.copy(result = Formatter().formatWithSettings(completed.toDouble(), settings))
         } else {
-            updateLivePreview()
+            preview.update(next)
         }
     }
 
@@ -393,43 +328,17 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         _state.update { it.copy(showHistory = false) }
     }
 
-    private fun onReuseHistoryEntry(entry: HistoryEntry) {
-        _state.update {
-            it.copy(
-                expression = entry.expression,
-                result = "",
-                error = null,
-                hasEvaluated = false,
-                showHistory = false,
-            )
-        }
-        updateLivePreview()
-    }
+    private fun onReuseHistoryEntry(entry: HistoryEntry) = edit(entry.expression)
 
     private fun onDeleteHistoryEntry(entry: HistoryEntry) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             historyRepository.deleteEntry(entry)
         }
     }
 
     private fun onClearHistory() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             historyRepository.clearAll()
-        }
-    }
-
-    private fun updateLivePreview() {
-        val current = _state.value
-        if (current.hasEvaluated) return
-        if (current.expression.isBlank()) {
-            _state.update { it.copy(result = "") }
-            return
-        }
-        try {
-            val result = evaluateExpression(current.expression, current.angleUnit, current.displaySettings)
-            _state.update { it.copy(result = result, error = null) }
-        } catch (_: Exception) {
-            _state.update { it.copy(result = "", error = null) }
         }
     }
 
@@ -452,14 +361,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
             recalled.toDouble().toString()
         }
         val newExpression = if (current.hasEvaluated) insertText else current.expression + insertText
-        _state.update {
-            it.copy(
-                expression = newExpression,
-                error = null,
-                hasEvaluated = false,
-            )
-        }
-        updateLivePreview()
+        edit(newExpression)
     }
 
     private fun onAddToM() {
@@ -486,34 +388,5 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun onRecallM() {
         onRecallVariable('M')
-    }
-
-    private fun evaluateExpressionFull(
-        expression: String,
-        angleUnit: AngleUnit,
-        displaySettings: DisplaySettings,
-    ): Pair<String, CalcResult> {
-        val normalized = expression
-            .replace("\u00D7", "*")
-            .replace("\u00F7", "/")
-            .replace("\u2212", "-")
-            .replace("\u03C0", "pi")
-
-        val tokens = Lexer(normalized).tokenize()
-        val ast = Parser(tokens).parse()
-        val result = Evaluator(angleUnit).evaluate(ast)
-        require(result.toDouble().isFinite()) { "No finite real result" }
-
-        val formatter = Formatter()
-        val displayStr = formatter.formatWithSettings(result.toDouble(), displaySettings)
-        return displayStr to result
-    }
-
-    private fun evaluateExpression(
-        expression: String,
-        angleUnit: AngleUnit,
-        displaySettings: DisplaySettings,
-    ): String {
-        return evaluateExpressionFull(expression, angleUnit, displaySettings).first
     }
 }

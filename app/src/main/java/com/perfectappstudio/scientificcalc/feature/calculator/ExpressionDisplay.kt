@@ -1,14 +1,10 @@
 package com.perfectappstudio.scientificcalc.feature.calculator
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +17,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -43,9 +38,10 @@ fun ExpressionDisplay(
 ) {
     val expressionScrollState = rememberScrollState()
 
-    // Auto-scroll to end when expression changes
-    LaunchedEffect(expression) {
-        expressionScrollState.animateScrollTo(expressionScrollState.maxValue)
+    // Follow the measured end without queuing a scroll animation for every digit.
+    val end = expressionScrollState.maxValue
+    if (end in 1 until Int.MAX_VALUE) {
+        LaunchedEffect(expression, end) { expressionScrollState.scrollTo(end) }
     }
 
     val expressionColor by animateColorAsState(
@@ -64,13 +60,6 @@ fun ExpressionDisplay(
             Color(0xFF4A605A)
         },
         label = "resultColor",
-    )
-
-    // Animate result alpha so new values fade in
-    val resultAlpha by animateFloatAsState(
-        targetValue = 1f,
-        animationSpec = tween(durationMillis = 250),
-        label = "resultAlpha",
     )
 
     val expressionStyle = if (hasEvaluated || compact) {
@@ -112,7 +101,6 @@ fun ExpressionDisplay(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(expressionScrollState)
-                .animateContentSize(animationSpec = tween(200))
                 .clearAndSetSemantics { },
             textAlign = TextAlign.End,
             style = expressionStyle,
@@ -127,8 +115,6 @@ fun ExpressionDisplay(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .alpha(resultAlpha)
-                .animateContentSize(animationSpec = tween(200))
                 .clearAndSetSemantics { },
             textAlign = TextAlign.End,
             style = if (error != null) MaterialTheme.typography.bodyMedium else resultStyle,

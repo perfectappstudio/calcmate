@@ -54,6 +54,15 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // Measure an optimized build side by side with production, without release credentials.
+        create("performance") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".performance"
+            manifestPlaceholders["appDisplayName"] = "CalcMate Performance"
+            manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+        }
     }
 
     compileOptions {
@@ -85,6 +94,11 @@ configurations.configureEach {
 }
 
 dependencies {
+    constraints {
+        implementation("androidx.fragment:fragment:1.8.9") {
+            because("Play Services otherwise selects Fragment 1.1.0, flagged as outdated by Google Play")
+        }
+    }
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
 

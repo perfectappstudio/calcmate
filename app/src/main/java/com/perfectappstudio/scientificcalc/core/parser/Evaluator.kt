@@ -1,7 +1,9 @@
 package com.perfectappstudio.scientificcalc.core.parser
 
 import com.perfectappstudio.scientificcalc.core.math.Combinatorics
+import com.perfectappstudio.scientificcalc.core.math.RandomUtil
 import com.perfectappstudio.scientificcalc.core.model.AngleUnit
+import com.perfectappstudio.scientificcalc.core.model.MemoryManager
 import kotlin.math.*
 
 class Evaluator(
@@ -10,19 +12,36 @@ class Evaluator(
     private val answer: CalcResult? = null,
 ) {
 
+    // A bare variable or Ans may carry a non-real result. Arithmetic is scalar.
     fun evaluate(node: ASTNode): CalcResult = when (node) {
-        is ASTNode.NumberNode -> CalcResult.RealResult(node.value)
-        is ASTNode.ConstantNode -> CalcResult.RealResult(evaluateConstant(node))
-        is ASTNode.NegationNode -> CalcResult.RealResult(-evaluate(node.operand).toDouble())
-        is ASTNode.BinaryOpNode -> CalcResult.RealResult(evaluateBinaryOp(node))
-        is ASTNode.UnaryFuncNode -> CalcResult.RealResult(evaluateUnaryFunc(node))
-        is ASTNode.LogBaseNode -> CalcResult.RealResult(evaluateLogBase(node))
-        is ASTNode.PermCombNode -> CalcResult.RealResult(evaluatePermComb(node))
-        is ASTNode.FactorialNode -> CalcResult.RealResult(evaluateFactorial(node))
         is ASTNode.VariableNode -> evaluateVariable(node)
         is ASTNode.AnsNode -> evaluateAns()
-        is ASTNode.PercentNode -> CalcResult.RealResult(evaluate(node.operand).toDouble() / 100.0)
-        is ASTNode.RandomNode -> CalcResult.RealResult(com.perfectappstudio.scientificcalc.core.math.RandomUtil.randomNumber())
+        else -> CalcResult.RealResult(value(node, 0.0, bindX = false))
+    }
+
+    /** Bind x for this traversal only, without replacing text or modifying calculator memory. */
+    fun evaluateAt(node: ASTNode, x: Double): Double = value(node, x, bindX = true)
+
+    private fun value(node: ASTNode, x: Double, bindX: Boolean): Double = when (node) {
+        is ASTNode.NumberNode -> node.value
+        is ASTNode.ConstantNode -> evaluateConstant(node)
+        is ASTNode.NegationNode -> -value(node.operand, x, bindX)
+        is ASTNode.BinaryOpNode -> evaluateBinaryOp(
+            node.op, value(node.left, x, bindX), value(node.right, x, bindX),
+        )
+        is ASTNode.UnaryFuncNode -> evaluateUnaryFunc(node.func, value(node.argument, x, bindX))
+        is ASTNode.LogBaseNode -> {
+            val base = value(node.base, x, bindX)
+            log(value(node.argument, x, bindX), base)
+        }
+        is ASTNode.PermCombNode -> evaluatePermComb(
+            node.type, value(node.n, x, bindX), value(node.r, x, bindX),
+        )
+        is ASTNode.FactorialNode -> evaluateFactorial(value(node.operand, x, bindX))
+        is ASTNode.VariableNode -> if (bindX && node.name == 'X') x else evaluateVariable(node).toDouble()
+        is ASTNode.AnsNode -> evaluateAns().toDouble()
+        is ASTNode.PercentNode -> value(node.operand, x, bindX) / 100.0
+        is ASTNode.RandomNode -> RandomUtil.randomNumber()
     }
 
     private fun evaluateConstant(node: ASTNode.ConstantNode): Double = when (node.type) {
@@ -31,10 +50,8 @@ class Evaluator(
         else -> Double.NaN
     }
 
-    private fun evaluateBinaryOp(node: ASTNode.BinaryOpNode): Double {
-        val left = evaluate(node.left).toDouble()
-        val right = evaluate(node.right).toDouble()
-        return when (node.op) {
+    private fun evaluateBinaryOp(op: TokenType, left: Double, right: Double): Double {
+        return when (op) {
             TokenType.PLUS -> left + right
             TokenType.MINUS -> left - right
             TokenType.MULTIPLY -> left * right
@@ -45,9 +62,8 @@ class Evaluator(
         }
     }
 
-    private fun evaluateUnaryFunc(node: ASTNode.UnaryFuncNode): Double {
-        val arg = evaluate(node.argument).toDouble()
-        return when (node.func) {
+    private fun evaluateUnaryFunc(func: TokenType, arg: Double): Double {
+        return when (func) {
             TokenType.SIN -> sin(toRadians(arg))
             TokenType.COS -> cos(toRadians(arg))
             TokenType.TAN -> {
@@ -77,36 +93,27 @@ class Evaluator(
         }
     }
 
-    private fun evaluateLogBase(node: ASTNode.LogBaseNode): Double {
-        val base = evaluate(node.base).toDouble()
-        val arg = evaluate(node.argument).toDouble()
-        return log(arg, base)
-    }
-
-    private fun evaluatePermComb(node: ASTNode.PermCombNode): Double {
-        val n = evaluate(node.n).toDouble()
-        val r = evaluate(node.r).toDouble()
+    private fun evaluatePermComb(type: TokenType, n: Double, r: Double): Double {
         if (!n.isFinite() || !r.isFinite() || n != floor(n) || r != floor(r) ||
             n < 0 || r < 0 || n > 9_007_199_254_740_991.0 || r > 9_007_199_254_740_991.0) return Double.NaN
-        return when (node.type) {
+        return when (type) {
             TokenType.NPR -> Combinatorics.nPr(n.toLong(), r.toLong())
             TokenType.NCR -> Combinatorics.nCr(n.toLong(), r.toLong())
             else -> Double.NaN
         }
     }
 
-    private fun evaluateFactorial(node: ASTNode.FactorialNode): Double {
-        val value = evaluate(node.operand).toDouble()
+    private fun evaluateFactorial(value: Double): Double {
         if (value < 0 || value != floor(value)) return Double.NaN
         return Combinatorics.factorial(value.toLong())
     }
 
     private fun evaluateVariable(node: ASTNode.VariableNode): CalcResult {
-        return variables[node.name] ?: com.perfectappstudio.scientificcalc.core.model.MemoryManager.recallVariable(node.name)
+        return variables[node.name] ?: MemoryManager.recallVariable(node.name)
     }
 
     private fun evaluateAns(): CalcResult {
-        return answer ?: com.perfectappstudio.scientificcalc.core.model.MemoryManager.ans
+        return answer ?: MemoryManager.ans
     }
 
     private fun toRadians(value: Double): Double = when (angleUnit) {

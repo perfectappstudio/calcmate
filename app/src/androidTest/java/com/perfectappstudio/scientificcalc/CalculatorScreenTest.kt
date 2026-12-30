@@ -213,6 +213,10 @@ class CalculatorScreenTest {
         tapButtons("2", "+")
         composeRule.onNodeWithContentDescription("Copy result").assertIsNotEnabled()
         tapButtons("3")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasContentDescription("Result: 5", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithContentDescription("Copy result").assertIsEnabled()
         assertResultContains("5")
     }
