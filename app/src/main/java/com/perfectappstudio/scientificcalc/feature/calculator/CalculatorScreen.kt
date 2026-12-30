@@ -232,7 +232,8 @@ fun CalculatorScreen(
 
     // History bottom sheet
     if (state.showHistory) {
-        val entries by viewModel.historyEntries.collectAsStateWithLifecycle(initialValue = emptyList())
+        // Measure the sheet with its actual contents, not the taller empty-state placeholder.
+        val entries = viewModel.historyEntries.collectAsStateWithLifecycle(initialValue = null).value ?: return
         HistorySheet(
             entries = entries,
             onDismiss = { viewModel.onAction(CalculatorAction.HideHistory) },
